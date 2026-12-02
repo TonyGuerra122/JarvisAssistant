@@ -139,8 +139,8 @@ public sealed class AppConfig
     public List<string> EnabledPlugins { get; set; } = [];
 
     /// <summary>
-    /// Repositório do marketplace de plugins no GitHub ("dono/nome" ou URL). Os plugins de EnabledPlugins
-    /// são baixados dos Releases dele ao iniciar. Vazio = só plugins colocados na pasta à mão.
+    /// Repositório do registro central de plugins no GitHub ("dono/nome" ou URL), só com manifestos (como o winget-pkgs). Os plugins de EnabledPlugins
+    /// são baixados dos Releases dos repositórios próprios, conforme o manifesto, ao iniciar. Vazio = só plugins colocados na pasta à mão.
     /// </summary>
     public string MarketplaceRepo { get; set; } = "";
 

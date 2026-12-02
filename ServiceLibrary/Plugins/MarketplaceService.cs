@@ -7,29 +7,32 @@ using System.Text.RegularExpressions;
 
 namespace ServiceLibrary.Plugins;
 
-/// <summary>Um plugin publicado no <c>index.json</c> do marketplace.</summary>
-public sealed record MarketplaceEntry(
+/// <summary>
+/// Manifesto de um plugin no registro central (<c>plugins/&lt;id&gt;/manifest.json</c>), no estilo do winget-pkgs.
+/// O código do plugin vive no repositório dele (<see cref="Repo"/>); o registro só aponta para um zip de Release
+/// e fixa o SHA-256 dele. Atualizar um plugin = PR no registro com a nova versão, URL e hash.
+/// </summary>
+public sealed record PluginManifest(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("version")] string Version,
     [property: JsonPropertyName("author")] string Author,
     [property: JsonPropertyName("description")] string Description,
     [property: JsonPropertyName("sdkVersion")] int SdkVersion,
+    [property: JsonPropertyName("repo")] string Repo,
     [property: JsonPropertyName("url")] string Url,
     [property: JsonPropertyName("sha256")] string Sha256);
 
-public sealed record MarketplaceIndex(
-    [property: JsonPropertyName("schema")] int Schema,
-    [property: JsonPropertyName("plugins")] List<MarketplaceEntry> Plugins);
-
 /// <summary>
-/// Baixa e atualiza os plugins de <see cref="AppConfig.EnabledPlugins"/> a partir do repositório do marketplace
-/// (GitHub Releases). O CI do repositório compila o código revisado nos PRs e publica o <c>index.json</c> com o
-/// SHA-256 de cada zip. Aqui nada é instalado sem estar na lista do usuário, sem o hash conferir ou fora do repo.
+/// Baixa e atualiza os plugins de <see cref="AppConfig.EnabledPlugins"/> a partir de um registro central
+/// (<see cref="AppConfig.MarketplaceRepo"/>) que só contém manifestos. Cada plugin vem do Release do repositório
+/// dele. Nada é instalado sem estar na lista do usuário, sem o SHA-256 do registro conferir ou se o zip não vier
+/// de um Release do repositório declarado no manifesto.
 /// </summary>
 public sealed partial class MarketplaceService(AppConfig config, HttpClient? http = null)
 {
     private const string MarkerName = ".marketplace";
+    private const string RegistryBranch = "main";
     private const long MaxZipBytes = 100L * 1024 * 1024;
 
     private readonly HttpClient _http = http ?? new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
@@ -37,14 +40,17 @@ public sealed partial class MarketplaceService(AppConfig config, HttpClient? htt
     [GeneratedRegex("^[a-z0-9_]{1,64}$")]
     private static partial Regex IdPattern();
 
-    /// <summary>"dono/nome" ou a URL completa do GitHub; null se o marketplace não está configurado.</summary>
-    private string? Repo
+    [GeneratedRegex(@"^[\w.-]+/[\w.-]+$")]
+    private static partial Regex RepoPattern();
+
+    /// <summary>"dono/nome" ou a URL completa do GitHub; null se o registro não está configurado.</summary>
+    private string? Registry
     {
         get
         {
             var r = config.MarketplaceRepo.Trim().TrimEnd('/');
             if (r.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) r = r["https://github.com/".Length..];
-            return Regex.IsMatch(r, @"^[\w.-]+/[\w.-]+$") ? r : null;
+            return RepoPattern().IsMatch(r) ? r : null;
         }
     }
 
@@ -52,46 +58,44 @@ public sealed partial class MarketplaceService(AppConfig config, HttpClient? htt
     public async Task SyncAsync(CancellationToken ct = default)
     {
         if (config.EnabledPlugins.Count == 0) return;
-        if (Repo is not { } repo)
+        if (Registry is not { } registry)
         {
             if (!string.IsNullOrWhiteSpace(config.MarketplaceRepo)) Log.Error($"MarketplaceRepo inválido: {config.MarketplaceRepo}");
             return;
         }
 
-        try
+        foreach (var id in config.EnabledPlugins)
         {
-            var index = await _http.GetFromJsonAsync<MarketplaceIndex>(
-                $"https://github.com/{repo}/releases/latest/download/index.json", ct);
-            if (index is null) return;
-
-            foreach (var id in config.EnabledPlugins)
+            try
             {
-                var entry = index.Plugins.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-                if (entry is null) { Log.Info($"Marketplace: \"{id}\" não existe no índice"); continue; }
-
-                try { await InstallAsync(repo, entry, ct); }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { Log.Error($"Marketplace: falha ao instalar {id}", ex); }
+                if (!IdPattern().IsMatch(id)) { Log.Error($"Marketplace: id inválido na configuração: {id}"); continue; }
+                var manifest = await _http.GetFromJsonAsync<PluginManifest>(
+                    $"https://raw.githubusercontent.com/{registry}/{RegistryBranch}/plugins/{id}/manifest.json", ct);
+                if (manifest is null) continue;
+                await InstallAsync(id, manifest, ct);
             }
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            Log.Error("Marketplace indisponível; usando os plugins já instalados", ex);
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                // Sem rede ou plugin ausente no registro: mantém a versão já instalada.
+                Log.Error($"Marketplace: não foi possível sincronizar \"{id}\"", ex);
+            }
         }
     }
 
-    private async Task InstallAsync(string repo, MarketplaceEntry entry, CancellationToken ct)
+    private async Task InstallAsync(string wantedId, PluginManifest entry, CancellationToken ct)
     {
-        if (!IdPattern().IsMatch(entry.Id)) throw new InvalidDataException($"id inválido: {entry.Id}");
+        if (!entry.Id.Equals(wantedId, StringComparison.Ordinal))
+            throw new InvalidDataException($"manifesto de {wantedId} declara id {entry.Id}");
+        if (!RepoPattern().IsMatch(entry.Repo)) throw new InvalidDataException($"repo inválido: {entry.Repo}");
         if (entry.SdkVersion != SdkInfo.Version)
         {
             Log.Info($"Marketplace: {entry.Id} usa o SDK {entry.SdkVersion} (o app usa {SdkInfo.Version}); ignorado");
             return;
         }
-        // Só aceita arquivos publicados nos releases do próprio repositório do marketplace.
-        if (!entry.Url.StartsWith($"https://github.com/{repo}/releases/download/", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"URL fora do repositório do marketplace: {entry.Url}");
+        // Só aceita zips publicados nos Releases do repositório que o próprio manifesto declara.
+        if (!entry.Url.StartsWith($"https://github.com/{entry.Repo}/releases/download/", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"URL fora do repositório do plugin ({entry.Repo}): {entry.Url}");
 
         var target = Path.Combine(PluginLoader.Folder, entry.Id);
         var marker = Path.Combine(target, MarkerName);
