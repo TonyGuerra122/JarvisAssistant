@@ -32,7 +32,7 @@ Two projects in `JarvisAssistant.slnx`:
 
 Communication is JSON messages over WebView2 `postMessage`, camelCase (`MainWindow.PostToHud` serializes with `JsonNamingPolicy.CamelCase`). Adding a feature that crosses the boundary means touching both sides:
 
-- JS → C# (`MainWindow.OnWebMessage` switch): `ready` (triggers `Assistant.BootAsync`), `ptt {down}`, `text {text}`, `weather {summary}` (weather is fetched from Open-Meteo in JS and pushed to C# for the LLM context), `minimize`, `exit`.
+- JS → C# (`MainWindow.OnWebMessage` switch): `ready` (triggers `Assistant.BootAsync`), `ptt {down}`, `text {text}`, `weather {summary}` (weather is fetched from Open-Meteo in JS and pushed to C# for the LLM context), `minimize`, `exit`, `plugins` / `pluginInstall {id}` / `pluginRemove {id}` (tela de plugins, `Assistant.Plugins.cs`; o HUD recebe `plugins {status,items,notice}`; instalar/remover só vale após reiniciar, porque os plugins carregam no boot).
 - C# → JS (`handle()` in `GUI/web/app.js`; `Assistant` receives an `Action<object> post` callback): `config`, `boot {id,text,status}`, `bootDone`, `state` (`booting|idle|listening|thinking|speaking|offline`), `level {value}` (mic/player VU), `caption {role,text}`, `status`.
 
 `PostToHud` is thread-safe (marshals via `Dispatcher`), so `Assistant` can post from any thread.

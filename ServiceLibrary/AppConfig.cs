@@ -142,7 +142,7 @@ public sealed class AppConfig
     /// Repositório do registro central de plugins no GitHub ("dono/nome" ou URL), só com manifestos (como o winget-pkgs). Os plugins de EnabledPlugins
     /// são baixados dos Releases dos repositórios próprios, conforme o manifesto, ao iniciar. Vazio = só plugins colocados na pasta à mão.
     /// </summary>
-    public string MarketplaceRepo { get; set; } = "";
+    public string MarketplaceRepo { get; set; } = "TonyGuerra122/jarvis-plugins";
 
     /// <summary>Programas que ele pode abrir: nome falado → executável, caminho ou URI.</summary>
     public Dictionary<string, string> Programs { get; set; } = new(StringComparer.OrdinalIgnoreCase)

@@ -146,6 +146,15 @@ public partial class MainWindow : Window
                 // Instala e reabre: a janela fecha pelo caminho normal, para encerrar os serviços filhos.
                 if (_updates?.ApplyAndRestart(hidden: !IsVisible) == true) Exit();
                 break;
+            case "plugins": // abre a tela de plugins: lista o registro
+                _ = _assistant.SendPluginCatalogAsync();
+                break;
+            case "pluginInstall":
+                if (msg["id"]?.GetValue<string>() is { } installId) _ = _assistant.InstallPluginAsync(installId);
+                break;
+            case "pluginRemove":
+                if (msg["id"]?.GetValue<string>() is { } removeId) _ = _assistant.RemovePluginAsync(removeId);
+                break;
             case "minimize":
                 if (_config.RunInBackground) HideToTray();
                 else WindowState = WindowState.Minimized;

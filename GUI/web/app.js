@@ -32,6 +32,7 @@
             case "status": setStatus(msg); break;
             case "update": Update.show(msg.status, msg.version); break;
             case "listenMode": MicMode.show(msg.always, msg.word); break;
+            case "plugins": Plugins.render(msg); break;
         }
     }
 
@@ -82,6 +83,91 @@
         }
     };
     $("updateBtn").addEventListener("click", () => send({ type: "applyUpdate" }));
+
+    // ------------------------------------------------------------ plugins (marketplace)
+
+    // Tudo que vem do registro é texto de terceiros: só entra na página por textContent, nunca por innerHTML.
+    const Plugins = {
+        get isOpen() { return !$("pluginsBox").hidden; },
+        open() {
+            if (!document.body.classList.contains("ready")) return;
+            $("pluginsBox").hidden = false;
+            $("pluginsNotice").hidden = true;
+            this.message("CARREGANDO…");
+            send({ type: "plugins" });
+        },
+        close() { $("pluginsBox").hidden = true; },
+        message(text) {
+            const list = $("pluginsList");
+            list.replaceChildren();
+            const d = document.createElement("div");
+            d.className = "p-empty";
+            d.textContent = text;
+            list.appendChild(d);
+        },
+        render(msg) {
+            if (!this.isOpen) return;
+            if (msg.status === "loading") return this.message("CARREGANDO…");
+            if (msg.status === "error") return this.message(msg.message || "Não consegui carregar os plugins.");
+
+            const notice = $("pluginsNotice");
+            notice.hidden = !msg.notice;
+            notice.textContent = msg.notice || "";
+
+            const items = msg.items || [];
+            if (!items.length) return this.message("Nenhum plugin no registro ainda.");
+
+            const list = $("pluginsList");
+            list.replaceChildren();
+            for (const p of items) list.appendChild(this.card(p));
+        },
+        card(p) {
+            const el = document.createElement("div");
+            el.className = "p-card";
+            const text = (cls, value) => {
+                const n = document.createElement("div");
+                n.className = cls;
+                n.textContent = value;
+                return n;
+            };
+
+            const info = document.createElement("div");
+            info.className = "p-info";
+            info.appendChild(text("p-name", `${p.name}  v${p.version}`));
+            info.appendChild(text("p-desc", p.description));
+            info.appendChild(text("p-meta", `${p.author} · ${p.repo}`));
+
+            let state = "";
+            if (!p.compatible) state = "INCOMPATÍVEL COM ESTA VERSÃO DO JARVIS";
+            else if (p.installedVersion && p.hasUpdate) state = `INSTALADO v${p.installedVersion} · ATUALIZA AO REINICIAR`;
+            else if (p.installedVersion) state = `INSTALADO v${p.installedVersion}`;
+            else if (p.enabled) state = "LIBERADO · BAIXA AO REINICIAR";
+            if (state) info.appendChild(text("p-state", state));
+            el.appendChild(info);
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            if (p.installedVersion || p.enabled) {
+                btn.textContent = "REMOVER";
+                btn.className = "danger";
+                btn.addEventListener("click", () => this.busy(btn, { type: "pluginRemove", id: p.id }));
+            } else {
+                btn.textContent = "INSTALAR";
+                btn.disabled = !p.compatible;
+                btn.addEventListener("click", () => this.busy(btn, { type: "pluginInstall", id: p.id }));
+            }
+            el.appendChild(btn);
+            return el;
+        },
+        busy(btn, msg) {
+            btn.disabled = true;
+            btn.textContent = "AGUARDE…";
+            send(msg);
+        },
+    };
+
+    $("pluginsBtn").addEventListener("click", () => Plugins.open());
+    $("pluginsClose").addEventListener("click", () => Plugins.close());
 
     const Confirm = {
         id: null,
@@ -427,7 +513,7 @@
 
     function ptt(down) {
         if (down === pttDown || !document.body.classList.contains("ready")) return;
-        if (down && Confirm.isOpen) return;
+        if (down && (Confirm.isOpen || Plugins.isOpen)) return;
         pttDown = down;
         send({ type: "ptt", down });
     }
@@ -440,11 +526,17 @@
             return;
         }
 
+        if (Plugins.isOpen) { // tela de plugins aberta: só Esc fecha; o resto (inclusive o espaço) fica de fora
+            if (e.key === "Escape") { e.preventDefault(); Plugins.close(); }
+            return;
+        }
+
         if (typing()) {
             if (e.key === "Escape") hideType();
             return;
         }
-        if (e.code === "Space") { e.preventDefault(); if (!e.repeat) ptt(true); }
+        if (e.key === "p" || e.key === "P") { if (!e.ctrlKey && !e.altKey && !e.metaKey) Plugins.open(); }
+        else if (e.code === "Space") { e.preventDefault(); if (!e.repeat) ptt(true); }
         else if (e.key === "Enter") { e.preventDefault(); showType(); }
         else if (e.key === "Escape") send({ type: "minimize" });
         else if (e.ctrlKey && (e.key === "q" || e.key === "Q")) send({ type: "exit" });
@@ -488,6 +580,22 @@
             if (msg.type === "ptt" && msg.down) { setState("listening"); this.fakeLevel(true); }
             if (msg.type === "ptt" && !msg.down) this.reply("Que horas são?");
             if (msg.type === "text") this.reply(msg.text);
+            if (msg.type === "plugins") this.plugins();
+            if (msg.type === "pluginInstall" || msg.type === "pluginRemove") this.plugins(msg.type === "pluginInstall" ? "Plugin instalado. Reinicie o Jarvis para ativar." : "Plugin removido. Reinicie o Jarvis para descarregá-lo.");
+        },
+        async plugins(notice) {
+            handle({ type: "plugins", status: "loading" });
+            await sleep(500);
+            handle({
+                type: "plugins", status: "ok", notice,
+                items: [{
+                    id: "standard", name: "Standard", version: "1.0.0", author: "TonyGuerra122",
+                    description: "Comandos básicos: espaço em disco, informações do sistema, data e hora e rede.",
+                    repo: "TonyGuerra122/jarvis-standard-plugins", compatible: true,
+                    installedVersion: notice && notice.includes("instalado") ? "1.0.0" : null,
+                    enabled: !!(notice && notice.includes("instalado")), hasUpdate: false,
+                }],
+            });
         },
         async boot() {
             handle({ type: "config", userTitle: "senhor", city: "São Paulo" });

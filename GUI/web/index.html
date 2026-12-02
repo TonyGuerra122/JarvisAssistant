@@ -60,9 +60,10 @@
         </section>
 
         <div id="micMode" hidden title="Clique para ligar/desligar o microfone sempre aberto"><i></i><span></span></div>
+        <button id="pluginsBtn" type="button" title="Plugins (P)">PLUGINS</button>
 
     <footer class="hints reveal">
-            SEGURE <kbd>ESPAÇO</kbd> PARA FALAR · <kbd>ENTER</kbd> DIGITAR · <kbd>ESC</kbd> MINIMIZAR · <kbd>CTRL</kbd>+<kbd>Q</kbd> SAIR
+            SEGURE <kbd>ESPAÇO</kbd> PARA FALAR · <kbd>ENTER</kbd> DIGITAR · <kbd>P</kbd> PLUGINS · <kbd>ESC</kbd> MINIMIZAR · <kbd>CTRL</kbd>+<kbd>Q</kbd> SAIR
         </footer>
     </main>
 
@@ -77,6 +78,15 @@
             <button id="confirmYes">SIM <kbd>ENTER</kbd></button>
             <button id="confirmNo">NÃO <kbd>ESC</kbd></button>
         </div>
+    </div>
+
+    <div id="pluginsBox" hidden>
+        <div class="p-head">
+            <span class="p-title">PLUGINS</span>
+            <button id="pluginsClose" type="button">FECHAR <kbd>ESC</kbd></button>
+        </div>
+        <div id="pluginsNotice" hidden></div>
+        <div id="pluginsList"></div>
     </div>
 
     <div id="updateBar" hidden>

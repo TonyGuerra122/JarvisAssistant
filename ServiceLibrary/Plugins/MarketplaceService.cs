@@ -69,8 +69,7 @@ public sealed partial class MarketplaceService(AppConfig config, HttpClient? htt
             try
             {
                 if (!IdPattern().IsMatch(id)) { Log.Error($"Marketplace: id inválido na configuração: {id}"); continue; }
-                var manifest = await _http.GetFromJsonAsync<PluginManifest>(
-                    $"https://raw.githubusercontent.com/{registry}/{RegistryBranch}/plugins/{id}/manifest.json", ct);
+                var manifest = await FetchManifestAsync(registry, id, ct);
                 if (manifest is null) continue;
                 await InstallAsync(id, manifest, ct);
             }
@@ -141,6 +140,96 @@ public sealed partial class MarketplaceService(AppConfig config, HttpClient? htt
         {
             try { Directory.Delete(work, true); } catch { /* limpeza: não atrapalha */ }
         }
+    }
+
+    // ------------------------------------------------------------------ catálogo (tela de plugins do HUD)
+
+    /// <summary>Um plugin do registro, com o que o app sabe dele neste computador.</summary>
+    public sealed record CatalogItem(PluginManifest Manifest, bool Compatible, string? InstalledVersion, bool Enabled)
+    {
+        /// <summary>Instalado e o registro tem outra versão: atualiza sozinho no próximo início (se estiver liberado).</summary>
+        public bool HasUpdate => InstalledVersion is not null && InstalledVersion != Manifest.Version;
+    }
+
+    private Task<PluginManifest?> FetchManifestAsync(string registry, string id, CancellationToken ct) =>
+        _http.GetFromJsonAsync<PluginManifest>(
+            $"https://raw.githubusercontent.com/{registry}/{RegistryBranch}/plugins/{id}/manifest.json", ct);
+
+    /// <summary>Versão gravada pela última instalação feita pelo marketplace; null se não foi instalado por ele.</summary>
+    private static string? InstalledVersionOf(string id)
+    {
+        try
+        {
+            var marker = Path.Combine(PluginLoader.Folder, id, MarkerName);
+            return File.Exists(marker) ? File.ReadAllText(marker).Split('|')[0] : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Lista os plugins do registro (<c>plugins/*</c>). Lança se o registro não está configurado ou sem rede.</summary>
+    public async Task<List<CatalogItem>> ListAsync(CancellationToken ct = default)
+    {
+        if (Registry is not { } registry) throw new InvalidOperationException("MarketplaceRepo não configurado.");
+
+        // A API de conteúdo do GitHub lista as pastas; o limite anônimo (60/h) sobra para uma consulta por abertura da tela.
+        using var req = new HttpRequestMessage(HttpMethod.Get,
+            $"https://api.github.com/repos/{registry}/contents/plugins?ref={RegistryBranch}");
+        req.Headers.UserAgent.ParseAdd("JarvisAssistant");
+        req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+
+        var ids = new List<string>();
+        using (var doc = await System.Text.Json.JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct))
+        {
+            foreach (var e in doc.RootElement.EnumerateArray())
+            {
+                if (e.GetProperty("type").GetString() != "dir") continue;
+                var name = e.GetProperty("name").GetString();
+                if (name is not null && IdPattern().IsMatch(name)) ids.Add(name);
+            }
+        }
+
+        var enabled = new HashSet<string>(config.EnabledPlugins, StringComparer.OrdinalIgnoreCase);
+        var items = await Task.WhenAll(ids.Select(async id =>
+        {
+            try
+            {
+                var m = await FetchManifestAsync(registry, id, ct);
+                if (m is null || !m.Id.Equals(id, StringComparison.Ordinal)) return null;
+                return new CatalogItem(m, m.SdkVersion == SdkInfo.Version, InstalledVersionOf(id), enabled.Contains(id));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error($"Marketplace: manifesto de \"{id}\" ilegível", ex);
+                return null;
+            }
+        }));
+        return [.. items.OfType<CatalogItem>().OrderBy(i => i.Manifest.Name, StringComparer.CurrentCultureIgnoreCase)];
+    }
+
+    /// <summary>Baixa e instala um plugin do registro, com as mesmas verificações do início do app. Lança em caso de falha.</summary>
+    public async Task InstallOneAsync(string id, CancellationToken ct = default)
+    {
+        if (!IdPattern().IsMatch(id)) throw new InvalidDataException($"id inválido: {id}");
+        if (Registry is not { } registry) throw new InvalidOperationException("MarketplaceRepo não configurado.");
+        var manifest = await FetchManifestAsync(registry, id, ct) ?? throw new InvalidDataException("manifesto vazio");
+        if (manifest.SdkVersion != SdkInfo.Version)
+            throw new InvalidDataException($"o plugin usa o SDK {manifest.SdkVersion} e o app usa {SdkInfo.Version}");
+        await InstallAsync(id, manifest, ct);
+    }
+
+    /// <summary>Apaga os arquivos do plugin. Se ele já foi carregado nesta sessão a DLL fica travada: devolve false.</summary>
+    public static bool TryDelete(string id)
+    {
+        if (!IdPattern().IsMatch(id)) return false;
+        try
+        {
+            var dir = Path.Combine(PluginLoader.Folder, id);
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            return true;
+        }
+        catch { return false; }
     }
 
     /// <summary>Extrai recusando entradas que escapem da pasta de destino (zip-slip).</summary>
