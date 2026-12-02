@@ -1,0 +1,41 @@
+name: Publish SDK
+
+# Publica o Jarvis.PluginLibrary no nuget.org via Trusted Publishing (OIDC), sem API key guardada.
+# Dispare com uma tag que bata com a <Version> do PluginLibrary.csproj. Ex.: sdk-v1.0.0
+on:
+  push:
+    tags: ['sdk-v*']
+
+permissions:
+  id-token: write   # necessário para o OIDC do NuGet/login
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Conferir tag x versão do pacote
+        shell: bash
+        run: |
+          tag_version="${GITHUB_REF_NAME#sdk-v}"
+          csproj_version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' PluginLibrary/PluginLibrary.csproj | head -n1)
+          if [ "$tag_version" != "$csproj_version" ]; then
+            echo "Tag ($tag_version) difere da Version do csproj ($csproj_version)"; exit 1
+          fi
+
+      - run: dotnet pack PluginLibrary/PluginLibrary.csproj -c Release -o artifacts/nuget
+
+      - name: NuGet login (OIDC)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}   # nome de usuário do nuget.org (não o e-mail)
+
+      - name: Publicar
+        run: dotnet nuget push artifacts/nuget/*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --skip-duplicate
