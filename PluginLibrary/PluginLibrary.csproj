@@ -1,0 +1,19 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <!-- NuGet: o AssemblyName continua PluginLibrary (o app e o PluginLoadContext dependem dele). -->
+    <PackageId>Jarvis.PluginLibrary</PackageId>
+    <Version>1.0.0</Version>
+    <Description>SDK para criar plugins do J.A.R.V.I.S (IJarvisCommand). SdkVersion 1.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

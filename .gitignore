@@ -25,3 +25,6 @@ ServiceLibrary/VoiceClone/reference.wav
 Thumbs.db
 Desktop.ini
 Releases/
+
+# Pacotes NuGet gerados (dotnet pack)
+artifacts/
